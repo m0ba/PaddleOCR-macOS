@@ -66,6 +66,7 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           DMG="dist/PaddleOCR-${VERSION}.dmg"
           python3 scripts/extract_changelog.py "$VERSION" > release_notes.md
+          cp "packaging/安装说明.txt" dist/INSTALL.txt
           SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
           printf '%s  %s\n' "$SHA" "PaddleOCR-${VERSION}.dmg" > dist/SHA256SUMS.txt
           cat >> release_notes.md <<EOF
@@ -76,7 +77,7 @@ jobs:
 
           - \`PaddleOCR-${VERSION}.dmg\` — Apple Silicon, macOS 14+
           - \`SHA256SUMS.txt\`
-          - \`安装说明.txt\`
+          - \`INSTALL.txt\` (安装说明)
 
           SHA-256: \`${SHA}\`
           EOF
@@ -90,7 +91,7 @@ jobs:
           path: |
             dist/PaddleOCR-*.dmg
             dist/SHA256SUMS.txt
-            packaging/安装说明.txt
+            dist/INSTALL.txt
           retention-days: 14
 
       - name: Publish or update GitHub Release
@@ -99,9 +100,13 @@ jobs:
         run: |
           command -v gh >/dev/null || brew install gh
           TITLE="PaddleOCR macOS ${tag}"
-          ASSETS=("${dmg}" "dist/SHA256SUMS.txt" "packaging/安装说明.txt")
+          ASSETS=("${dmg}" "dist/SHA256SUMS.txt" "dist/INSTALL.txt")
           if gh release view "${tag}" >/dev/null 2>&1; then
             gh release edit "${tag}" --title "${TITLE}" --notes-file release_notes.md
+            OLD_ASSET_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.assets[] | select(.name == "default.txt") | .id' 2>/dev/null || true)"
+            if [ -n "${OLD_ASSET_ID}" ]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${OLD_ASSET_ID}" >/dev/null
+            fi
             gh release upload "${tag}" "${ASSETS[@]}" --clobber
           elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
             gh release create "${tag}" "${ASSETS[@]}" --verify-tag --title "${TITLE}" --notes-file release_notes.md

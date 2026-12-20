@@ -195,7 +195,7 @@ PaddleOCR for macOS 是一个面向 Apple Silicon 的本地文档解析应用。
 1. `VERSION` 是版本号唯一来源，例如 `1.5.3`。
 2. 修改代码并把版本更新写入 `VERSION` 与 `CHANGELOG.md` 后推送到 `main`。
 3. Action 自动构建 `dist/PaddleOCR-<VERSION>.dmg`，创建或更新 `v<VERSION>` Release。
-4. Release 资产包含 DMG、`SHA256SUMS.txt` 和 `安装说明.txt`，正文从 `CHANGELOG.md` 对应版本段落提取。
+4. Release 资产包含 DMG、`SHA256SUMS.txt` 和 `INSTALL.txt`，正文从 `CHANGELOG.md` 对应版本段落提取。
 
 当前工作流使用 `GITHUB_TOKEN`（权限 `contents: write`），无需额外配置 Secret。若未来使用 Developer ID 签名，可再添加 Apple 证书相关 Secrets。
 
