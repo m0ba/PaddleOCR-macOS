@@ -1,0 +1,35 @@
+# macOS
+.DS_Store
+
+# Build outputs and downloaded runtimes
+build/
+dist/
+runtime/
+swift/.build/
+*.dmg
+*.app/
+
+# Large/private development artifacts
+artifacts/build_summary.json
+artifacts/dev-data/
+artifacts/bench-data/
+artifacts/bench-out/
+artifacts/test/
+artifacts/restructure-test/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local benchmark fixtures and developer-only tests
+tests/
+
+# Local secrets and machine-specific files
+.env
+.env.*
+*.local
+
+# CI runtime caches
+.uv-cache/
+.pip-cache/

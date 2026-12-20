@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build DMG and publish release
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
+      PIP_CACHE_DIR: ${{ github.workspace }}/.pip-cache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version and validate tag
+        id: version
+        run: |
+          [[ "$(uname -m)" == "arm64" ]] || { echo "Release build requires an arm64 macOS runner"; exit 1; }
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          [[ -n "$VERSION" ]] || { echo "VERSION is empty"; exit 1; }
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" != "v${VERSION}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match VERSION v${VERSION}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache package downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            .uv-cache
+            .pip-cache
+          key: paddle-runtime-${{ runner.os }}-${{ hashFiles('scripts/requirements-doc.txt', 'scripts/requirements-mlx.txt', 'scripts/prepare_runtime.sh') }}
+          restore-keys: |
+            paddle-runtime-${{ runner.os }}-
+
+      - name: Prepare isolated Python runtimes
+        run: scripts/prepare_runtime.sh
+
+      - name: Build Swift release
+        working-directory: swift
+        run: swift build -c release
+
+      - name: Build app bundle and DMG
+        run: python3 scripts/build_app.py
+
+      - name: Validate bundle and DMG
+        run: python3 scripts/validate_bundle.py
+
+      - name: Prepare release notes and checksums
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          DMG="dist/PaddleOCR-${VERSION}.dmg"
+          python3 scripts/extract_changelog.py "$VERSION" > release_notes.md
+          SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          printf '%s  %s\n' "$SHA" "PaddleOCR-${VERSION}.dmg" > dist/SHA256SUMS.txt
+          cat >> release_notes.md <<EOF
+
+          ---
+
+          ### Release assets
+
+          - \`PaddleOCR-${VERSION}.dmg\` — Apple Silicon, macOS 14+
+          - \`SHA256SUMS.txt\`
+          - \`安装说明.txt\`
+
+          SHA-256: \`${SHA}\`
+          EOF
+          echo "dmg=${DMG}" >> "$GITHUB_ENV"
+          echo "tag=${{ steps.version.outputs.tag }}" >> "$GITHUB_ENV"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaddleOCR-${{ steps.version.outputs.version }}
+          path: |
+            dist/PaddleOCR-*.dmg
+            dist/SHA256SUMS.txt
+            packaging/安装说明.txt
+          retention-days: 14
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v gh >/dev/null || brew install gh
+          TITLE="PaddleOCR macOS ${tag}"
+          ASSETS=("${dmg}" "dist/SHA256SUMS.txt" "packaging/安装说明.txt")
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release edit "${tag}" --title "${TITLE}" --notes-file release_notes.md
+            gh release upload "${tag}" "${ASSETS[@]}" --clobber
+          elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            gh release create "${tag}" "${ASSETS[@]}" --verify-tag --title "${TITLE}" --notes-file release_notes.md
+          else
+            gh release create "${tag}" "${ASSETS[@]}" --target "${GITHUB_SHA}" --title "${TITLE}" --notes-file release_notes.md
+          fi

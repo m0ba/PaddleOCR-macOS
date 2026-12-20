@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-checks:
+    name: Swift build and script checks
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show runner architecture
+        run: |
+          uname -m
+          sw_vers
+          [[ "$(uname -m)" == "arm64" ]] || { echo "This project requires an arm64 runner"; exit 1; }
+
+      - name: Python syntax check
+        run: python3 -m py_compile helper/*.py scripts/*.py
+
+      - name: Shell syntax check
+        run: |
+          bash -n scripts/prepare_runtime.sh
+          bash -n scripts/build_app.sh
+
+      - name: Manifest sanity check
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          m = json.loads(Path('helper/manifest.json').read_text('utf-8'))
+          assert len(m['components']) >= 3
+          for name, spec in m['components'].items():
+              assert spec.get('sources'), name
+              assert spec.get('files') or spec.get('archive'), name
+          print(f"manifest ok: {len(m['components'])} components")
+          PY
+
+      - name: Swift release build
+        working-directory: swift
+        run: swift build -c release
