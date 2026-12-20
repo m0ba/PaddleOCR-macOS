@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -123,11 +124,31 @@ def check_bundle_content() -> None:
 def check_dmg() -> None:
     if not DMG.is_file():
         raise RuntimeError(f"missing DMG: {DMG}")
-    mount = Path(tempfile.mkdtemp(prefix="paddleocr-dmg-"))
+    result = None
+    for attempt in range(3):
+        try:
+            # Let hdiutil pick the mount point. Assigning a mount point inside
+            # a per-user temp directory can fail on headless CI runners.
+            result = run([
+                "/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-plist", str(DMG)
+            ])
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            time.sleep(2)
+    assert result is not None
+    info = plistlib.loads(result.stdout.encode("utf-8"))
+    mount = None
+    for entity in info.get("system-entities", []):
+        mount_point = entity.get("mount-point")
+        if mount_point:
+            mount = Path(mount_point)
+            break
+    if mount is None:
+        raise RuntimeError("hdiutil attach did not return a mount point")
     try:
-        run(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(DMG)])
-        volumes = [p for p in mount.iterdir()]
-        names = sorted(p.name for p in volumes)
+        names = sorted(p.name for p in mount.iterdir())
         for wanted in ("PaddleOCR.app", "卸载 PaddleOCR.app", "Applications", "安装说明.txt"):
             if wanted not in names:
                 raise RuntimeError(f"missing in DMG: {wanted} (found {names})")
@@ -136,8 +157,6 @@ def check_dmg() -> None:
         print(f"[ok] DMG mounts correctly: {names}")
     finally:
         subprocess.run(["/usr/bin/hdiutil", "detach", str(mount), "-quiet"], check=False)
-        shutil.rmtree(mount, ignore_errors=True)
-
 
 def main() -> int:
     check_manifest()
